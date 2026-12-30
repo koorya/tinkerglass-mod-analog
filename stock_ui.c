@@ -35,7 +35,6 @@
 #include <fcntl.h>
 #include <stdint.h>
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
@@ -260,36 +259,12 @@ EXPORT void DuStatusMenuUavSwitchDataSource_onCommit(void *self, void *box)
  * (-1002): without a type the UI keeps its OSD layer and menu entrance off, no view has the focus, and OK opens no
  * menu (a start straight into analog, 2026-12-20 and 2026-12-28). Exported, called through libapp_util.so's PLT. */
 #define PUSH_CODE "_ZN14ProductManager19pushProductCodeToEWE16DJI_PRODUCT_CODE"
-#define KEPT_CODE TG_PATH_ANALOG_DIR "/product-code"
+#define MANAGER_CODE 12                 /* int: the last type, which ProductManager loads from DJI's user settings before it asks */
 static volatile int g_code_on;          /* tg_mod_init found the firmware it knows */
-static int g_code = -1;                 /* the last type pushed that was not 0; -1: not read yet */
-
-static int code_read(void)
-{
-    char buf[16] = "";
-    const int fd = open(KEPT_CODE, O_RDONLY | O_CLOEXEC);
-    if (fd < 0) return 0;
-    const ssize_t n = read(fd, buf, sizeof buf - 1);
-    close(fd);
-    buf[n > 0 ? n : 0] = 0;
-    const int v = atoi(buf);
-    return v > 0 ? v : 0;
-}
-
-static void code_keep(int code)         /* renamed into place: a cut write leaves the old one */
-{
-    char buf[16];
-    const int fd = open(KEPT_CODE ".tmp", O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
-    if (fd < 0) return;
-    const int len = snprintf(buf, sizeof buf, "%d\n", code);
-    const int ok = write(fd, buf, (size_t)len) == len;
-    close(fd);
-    if (!ok || rename(KEPT_CODE ".tmp", KEPT_CODE) != 0) unlink(KEPT_CODE ".tmp");
-}
 
 static int conf_analog(void)            /* the entry worker takes the radio at start when analog.conf says so */
 {
-    char buf[512] = "";
+    char buf[8192];                     /* as much as entry.c reads */
     const int fd = open(TG_PATH_ANALOG_DIR "/analog.conf", O_RDONLY | O_CLOEXEC);
     if (fd < 0) return 0;
     const ssize_t n = read(fd, buf, sizeof buf - 1);
@@ -299,14 +274,12 @@ static int conf_analog(void)            /* the entry worker takes the radio at s
 }
 
 /* ProductManager's thread */
-static int code_for_ui(int code)
+static int code_for_ui(const void *manager, int code)
 {
     static int said;
-    if (!__atomic_load_n(&g_code_on, __ATOMIC_ACQUIRE)) return code;
-    if (g_code < 0) g_code = code_read();
-    if (code > 0 && code != g_code) { g_code = code; code_keep(code); }
-    if (code || !g_code) return code;
-    const int ui = stock_ui_code_for_ui(code, g_code, stock_ui_analog() || conf_analog());
+    if (code || !manager || !__atomic_load_n(&g_code_on, __ATOMIC_ACQUIRE)) return code;
+    const int last = *(const int32_t *)((const char *)manager + MANAGER_CODE);
+    const int ui = stock_ui_code_for_ui(code, last, stock_ui_analog() || conf_analog());
     if (ui != code && !said++ && H) TG_LOG(H, TG_INFO, "the radio is analog: DJI's UI is given aircraft type %d in place of none", ui);
     return ui;
 }
@@ -316,7 +289,7 @@ EXPORT int stock_ui_push_code(void *manager, int code)
 {
     static int (*real)(void *, int);
     if (!real) real = (int (*)(void *, int))tg_sym_next(PUSH_CODE, NULL);
-    return real ? real(manager, code_for_ui(code)) : 0;
+    return real ? real(manager, code_for_ui(manager, code)) : 0;
 }
 
 void stock_ui_code_start(void) { __atomic_store_n(&g_code_on, 1, __ATOMIC_RELEASE); }

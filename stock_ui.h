@@ -43,12 +43,12 @@ void stock_ui_row(int row);
 void *stock_ui_icon(void);
 /* aircraft_switch.c: an aircraft was chosen. 1 = the entry worker will see it */
 int request_digital(void);
-/* aircraft_switch.c, once the firmware is known: a 0 pushed as the UI's aircraft type becomes the last one kept */
+/* aircraft_switch.c, once the firmware is known: a 0 pushed as the UI's aircraft type becomes the last one in DJI's settings */
 void stock_ui_code_start(void);
-/* The aircraft type for DJI's UI in place of `code`: a 0 is `kept` while analog is on or about to be */
-static inline int stock_ui_code_for_ui(int code, int kept, int analog)
+/* The aircraft type for DJI's UI in place of `code`: a 0 is `last` while analog is on or about to be */
+static inline int stock_ui_code_for_ui(int code, int last, int analog)
 {
-    return !code && kept > 0 && analog ? kept : code;
+    return !code && last > 0 && analog ? last : code;
 }
 
 #endif
